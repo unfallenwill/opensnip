@@ -1,6 +1,6 @@
 {
   "name": "@unfallenwill/opensnip",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Cut large OpenAPI specs down to exactly what you need. Tree-shake an OpenAPI 3.x document to a minimal-but-valid spec.",
   "author": "treadonsnow",
   "publishConfig": {
@@ -40,11 +40,14 @@
     "README.md"
   ],
   "scripts": {
+    "dev": "tsx src/cli.ts",
+    "lint": "biome check src tests",
+    "format": "biome format --write src tests",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "tsdown",
     "smoke": "node dist/cli.mjs --dry-run --operation get_canvas_details ./openapi.json",
-    "qa": "npm run typecheck && npm run build && npm run test && npm run smoke",
+    "qa": "npm run typecheck && npm run build && npm run test && npm run lint && npm run smoke",
     "prepublishOnly": "npm run qa"
   },
   "keywords": [
@@ -56,10 +59,13 @@
   ],
   "devDependencies": {
     "@apidevtools/swagger-parser": "^12.1.0",
+    "@biomejs/biome": "^2.5.8",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^26.2.0",
+    "@vitest/coverage-v8": "^4.1.10",
     "js-yaml": "^4.1.0",
     "tsdown": "^0.22.14",
+    "tsx": "^4.23.12",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
   }
