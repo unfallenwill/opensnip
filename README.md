@@ -46,6 +46,26 @@ cat openapi.json | opensnip [selectors]            # stdin → stdout
 | `--dry-run` | print a stats report only, no spec |
 | `--validate` | validate the output with swagger-parser |
 
+### Explore before selecting
+
+Not sure what's in a spec? `--list` groups every operation by tag (no selector needed):
+
+```bash
+opensnip api.yaml --list                      # all operations, grouped by tag
+opensnip api.yaml --list --tag video          # only the video group
+opensnip api.yaml --list --search "upload"    # fuzzy match on operationId/path
+```
+
+```
+Operations: 99
+
+# 画布管理 (5)
+  POST   /api/v1/canvas/                          create_canvas_endpoint_api_v1_canvas__post
+  DELETE /api/v1/canvas/{canvas_id}               delete_canvas_endpoint_api_v1_canvas__canvas_id__delete
+  GET    /api/v1/canvas/{canvas_id}               get_canvas_details
+  ...
+```
+
 ```bash
 opensnip api.yaml --tag video --dry-run
 ```
@@ -105,11 +125,12 @@ Notable correctness details:
 
 ## v0.1 scope
 
-OpenSnip does one thing. It is **not** an SDK generator, HTTP client, linter, formatter, merger, differ, or mock server. Webhooks are dropped, and non-`components` internal `$ref` targets (e.g. path-item `$ref`) are a known gap caught by the always-on no-dangling-`$ref` invariant.
+OpenSnip does one thing. It is **not** an SDK generator, HTTP client, linter, formatter, merger, differ, or mock server. Webhooks are dropped. Internal `$ref` targets outside `components` (e.g. path-item `$ref`) are kept in the output so the no-dangling-`$ref` invariant holds.
 
 ## Development
 
 ```bash
-npm run qa        # typecheck + build + test + smoke
-npm test          # vitest unit + integration tests (97 tests)
+npm run qa        # typecheck + build + test + lint + smoke
+npm test          # vitest unit + integration tests
+npm run dev -- <args>   # run the CLI from source via tsx (no build needed)
 ```

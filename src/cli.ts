@@ -9,6 +9,8 @@
 
 import { readFile, writeFile } from "node:fs/promises"
 import { snip } from "./index"
+import type { OperationGroup } from "./list"
+import { listOperations } from "./list"
 import type { Format } from "./parse"
 import { detectFormat, parseSpec, resolveFormat, serialize } from "./parse"
 import { findExternalRefs } from "./refs"
@@ -31,6 +33,8 @@ export interface CliOptions {
   pretty: boolean
   validate: boolean
   dryRun: boolean
+  list: boolean
+  search?: string
   help: boolean
 }
 
@@ -57,6 +61,8 @@ Output:
   --pretty                  pretty-print JSON
 
 Behavior:
+  --list                    explore operations grouped by tag (no selector needed)
+  --search <text>           with --list: filter by operationId/path substring
   --validate                validate output with swagger-parser
   --dry-run                 print a stats report only; no spec output
   -h, --help                show this help
@@ -75,6 +81,7 @@ export function parseArgs(argv: string[]): CliOptions {
     pretty: false,
     validate: false,
     dryRun: false,
+    list: false,
     help: false,
   }
 
@@ -90,6 +97,7 @@ export function parseArgs(argv: string[]): CliOptions {
   const stringFlags: Record<string, (v: string) => void> = {
     "-o": (v) => (o.output = v),
     "--output": (v) => (o.output = v),
+    "--search": (v) => (o.search = v),
     "--format": (v) => {
       if (v !== "json" && v !== "yaml")
         throw new SnipUsageError(`--format must be "json" or "yaml", got "${v}"`)
@@ -100,6 +108,7 @@ export function parseArgs(argv: string[]): CliOptions {
     "--pretty": () => (o.pretty = true),
     "--validate": () => (o.validate = true),
     "--dry-run": () => (o.dryRun = true),
+    "--list": () => (o.list = true),
     "-h": () => (o.help = true),
     "--help": () => (o.help = true),
   }
@@ -143,6 +152,21 @@ export function parseArgs(argv: string[]): CliOptions {
     throw new SnipUsageError(`Unknown option "${a}".`)
   }
   return o
+}
+
+export function printList(groups: OperationGroup[]): void {
+  const total = groups.reduce((n, g) => n + g.operations.length, 0)
+  const lines = [`Operations: ${total}`, ""]
+  const width = Math.max(...groups.flatMap((g) => g.operations.map((o) => o.path.length)), 0)
+  for (const group of groups) {
+    lines.push(`# ${group.tag} (${group.operations.length})`)
+    for (const op of group.operations) {
+      const id = op.operationId ?? "(无 operationId)"
+      lines.push(`  ${op.method.toUpperCase().padEnd(6)} ${op.path.padEnd(width)}   ${id}`)
+    }
+    lines.push("")
+  }
+  process.stdout.write(`${lines.join("\n")}\n`)
 }
 
 export function buildSelector(o: CliOptions): SnipSelector {
@@ -263,6 +287,16 @@ async function main(): Promise<number> {
     process.stderr.write(`Failed to parse input as ${inputFormat}: ${errMsg(e)}\n`)
     return 1
   }
+
+  if (o.list) {
+    const listOptions: Parameters<typeof listOperations>[1] = {}
+    const tagFilter = o.tags[0]
+    if (tagFilter !== undefined) listOptions.tag = tagFilter
+    if (o.search !== undefined) listOptions.search = o.search
+    printList(listOperations(document, listOptions))
+    return 0
+  }
+
   let selector: SnipSelector
   try {
     selector = buildSelector(o)

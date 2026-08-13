@@ -5,10 +5,12 @@ import {
   isErrnoException,
   parseArgs,
   pct,
+  printList,
   printReport,
 } from "../src/cli"
-import { SnipUsageError } from "../src/types"
+import type { OperationGroup } from "../src/list"
 import type { SnipStats } from "../src/types"
+import { SnipUsageError } from "../src/types"
 
 describe("parseArgs", () => {
   it("parses a minimal selector + input", () => {
@@ -189,6 +191,36 @@ describe("printReport", () => {
     expect(out).toContain("schemas:         2/5")
     expect(out).toContain("Refs:  7 internal, 2 external")
     expect(out).toContain("Bytes: 10000")
+  })
+})
+
+describe("printList", () => {
+  it("writes grouped operations with aligned columns", () => {
+    const writes: string[] = []
+    const orig = process.stdout.write.bind(process.stdout)
+    process.stdout.write = (chunk: string) => {
+      writes.push(chunk)
+      return true
+    }
+    try {
+      const groups: OperationGroup[] = [
+        {
+          tag: "pets",
+          operations: [
+            { method: "get", path: "/pets", operationId: "list_pets" },
+            { method: "post", path: "/pets", operationId: undefined },
+          ],
+        },
+      ]
+      printList(groups)
+    } finally {
+      process.stdout.write = orig
+    }
+    const out = writes.join("")
+    expect(out).toContain("Operations: 2")
+    expect(out).toContain("# pets (2)")
+    expect(out).toContain("GET    /pets   list_pets")
+    expect(out).toContain("(无 operationId)")
   })
 })
 
