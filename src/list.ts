@@ -39,6 +39,33 @@ function matches(op: ListedOperation, options: ListOptions): boolean {
   return true
 }
 
+/** The tag list an operation belongs to; untagged ops get a single placeholder. */
+function expandTags(operation: Record<string, unknown>): string[] {
+  const tags = Array.isArray(operation.tags) ? operation.tags : []
+  return tags.length > 0 ? tags.map(String) : ["(无标签)"]
+}
+
+function sortGroup(operations: ListedOperation[]): void {
+  operations.sort(
+    (a, b) =>
+      cmp(a.path, b.path) ||
+      cmp(a.method, b.method) ||
+      cmp(a.operationId ?? "", b.operationId ?? ""),
+  )
+}
+
+function addToGroup(
+  groups: Map<string, ListedOperation[]>,
+  tag: string,
+  listed: ListedOperation,
+  options: ListOptions,
+): void {
+  if (options.tag && tag !== options.tag) return
+  const ops = groups.get(tag)
+  if (ops) ops.push(listed)
+  else groups.set(tag, [listed])
+}
+
 /** Group every operation in the document by tag, filtered and sorted. */
 export function listOperations(
   document: OpenAPIDocument,
@@ -54,24 +81,12 @@ export function listOperations(
       operationId: typeof operationId === "string" ? operationId : undefined,
     }
     if (!matches(listed, options)) continue
-    const tags = Array.isArray(operation.tags) ? operation.tags : []
-    const tagList = tags.length > 0 ? tags.map(String) : ["(无标签)"]
-    for (const tag of tagList) {
-      if (options.tag && tag !== options.tag) continue
-      const ops = groups.get(tag)
-      if (ops) ops.push(listed)
-      else groups.set(tag, [listed])
-    }
+    for (const tag of expandTags(operation)) addToGroup(groups, tag, listed, options)
   }
 
   const out: OperationGroup[] = []
   for (const [tag, operations] of groups) {
-    operations.sort(
-      (a, b) =>
-        cmp(a.path, b.path) ||
-        cmp(a.method, b.method) ||
-        cmp(a.operationId ?? "", b.operationId ?? ""),
-    )
+    sortGroup(operations)
     out.push({ tag, operations })
   }
   out.sort((a, b) => cmp(a.tag, b.tag))

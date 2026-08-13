@@ -125,6 +125,22 @@ export function collectReachableRefs(
   return { internal, external }
 }
 
+/** Resolve a discriminator.mapping object to its `$ref` string entries. */
+function mappingRefs(mapping: unknown): string[] {
+  if (!isJsonObject(mapping)) return []
+  return Object.values(mapping).filter((v): v is string => typeof v === "string")
+}
+
+/** Throw if any internal discriminator.mapping ref does not resolve. */
+function assertMappingRefs(document: RefRoot, mapping: unknown, location: string): void {
+  if (!isJsonObject(mapping)) return
+  for (const [k, v] of Object.entries(mapping)) {
+    if (typeof v === "string" && v.startsWith("#") && resolvePointer(document, v) === undefined) {
+      throw new DanglingRefError(v, `${location}/discriminator/mapping/${k}`)
+    }
+  }
+}
+
 /**
  * Always-on invariant: assert that every *internal* `$ref` in the document
  * resolves to something. External refs are intentionally left unresolved by us
@@ -148,18 +164,8 @@ export function assertNoDanglingInternalRefs(document: RefRoot): void {
       }
     }
     // Also validate discriminator.mapping refs.
-    const discriminator = obj.discriminator
-    if (isJsonObject(discriminator) && isJsonObject(discriminator.mapping)) {
-      for (const [k, v] of Object.entries(discriminator.mapping)) {
-        if (
-          typeof v === "string" &&
-          v.startsWith("#") &&
-          resolvePointer(document, v) === undefined
-        ) {
-          throw new DanglingRefError(v, `${location}/discriminator/mapping/${k}`)
-        }
-      }
-    }
+    const mapping = isJsonObject(obj.discriminator) ? obj.discriminator.mapping : undefined
+    assertMappingRefs(document, mapping, location)
 
     for (const [k, v] of Object.entries(obj)) {
       const seg = k.replaceAll("~", "~0").replaceAll("/", "~1")
@@ -167,6 +173,14 @@ export function assertNoDanglingInternalRefs(document: RefRoot): void {
     }
   }
   check(document as unknown as Json, "")
+}
+
+/** Collect external `$ref` strings from an object's discriminator.mapping. */
+function collectExternalMapping(value: Record<string, Json>, out: string[]): void {
+  const mapping = isJsonObject(value.discriminator) ? value.discriminator.mapping : undefined
+  for (const v of mappingRefs(mapping)) {
+    if (!v.startsWith("#")) out.push(v)
+  }
 }
 
 /** Collect every external `$ref` string in the document (URLs / file paths). */
@@ -180,12 +194,7 @@ export function findExternalRefs(document: RefRoot): string[] {
     if (!isJsonObject(value)) return
     const ref = value.$ref
     if (typeof ref === "string" && !ref.startsWith("#")) out.push(ref)
-    const mapping = isJsonObject(value.discriminator) ? value.discriminator.mapping : undefined
-    if (isJsonObject(mapping)) {
-      for (const v of Object.values(mapping)) {
-        if (typeof v === "string" && !v.startsWith("#")) out.push(v)
-      }
-    }
+    collectExternalMapping(value, out)
     for (const v of Object.values(value)) walk(v)
   }
   walk(document)

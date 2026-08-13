@@ -144,6 +144,47 @@ export interface ResolvedSelection {
   excluded: number
 }
 
+/** Add an operation to the selection map, creating the method set on demand. */
+function addOp(positive: Map<string, Set<string>>, path: string, method: string): void {
+  let methods = positive.get(path)
+  if (!methods) {
+    methods = new Set()
+    positive.set(path, methods)
+  }
+  methods.add(method)
+}
+
+/** Build the positive set: selected ops, or ALL ops for exclude-only selectors. */
+function collectPositive(
+  allOps: OperationRef[],
+  selector: SnipSelector,
+  positivePresent: boolean,
+): Map<string, Set<string>> {
+  const positive = new Map<string, Set<string>>()
+  for (const op of allOps) {
+    if (!positivePresent || opMatches(op, selector as Criteria)) addOp(positive, op.path, op.method)
+  }
+  return positive
+}
+
+/** Subtract excluded ops from the positive set; returns the number removed. */
+function applyExcludes(
+  allOps: OperationRef[],
+  exclude: Criteria,
+  positive: Map<string, Set<string>>,
+): number {
+  let excluded = 0
+  for (const op of allOps) {
+    if (!opMatches(op, exclude)) continue
+    const methods = positive.get(op.path)
+    if (methods?.delete(op.method)) {
+      excluded++
+      if (methods.size === 0) positive.delete(op.path)
+    }
+  }
+  return excluded
+}
+
 /**
  * Resolve a selector against a document into the concrete operation set.
  *
@@ -163,43 +204,15 @@ export function resolveSelection(
   }
 
   const allOps = [...enumerateOperations(document)]
-
-  const positive = new Map<string, Set<string>>()
-  const add = (path: string, method: string): void => {
-    let methods = positive.get(path)
-    if (!methods) {
-      methods = new Set()
-      positive.set(path, methods)
-    }
-    methods.add(method)
-  }
-
-  if (positivePresent) {
-    for (const op of allOps) {
-      if (opMatches(op, selector as Criteria)) add(op.path, op.method)
-    }
-  } else {
-    // exclude-only: positive = ALL operations.
-    for (const op of allOps) add(op.path, op.method)
-  }
+  const positive = collectPositive(allOps, selector, positivePresent)
 
   // Count operations (not path-items) matched before exclusion.
   let matchedOps = 0
   for (const methods of positive.values()) matchedOps += methods.size
 
-  let excluded = 0
-  if (excludePresent) {
-    const ex = selector.exclude as Criteria
-    for (const op of allOps) {
-      if (opMatches(op, ex)) {
-        const methods = positive.get(op.path)
-        if (methods?.delete(op.method)) {
-          excluded++
-          if (methods.size === 0) positive.delete(op.path)
-        }
-      }
-    }
-  }
+  const excluded = excludePresent
+    ? applyExcludes(allOps, selector.exclude as Criteria, positive)
+    : 0
 
   if (positive.size === 0) {
     throw new SnipSelectionError(matchedOps, excluded)

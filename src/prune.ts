@@ -70,15 +70,50 @@ function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-/**
- * Build the minimal document for `selection`. Pure: the input document is not
- * mutated. Always runs {@link assertNoDanglingInternalRefs} on the result.
- */
-export function prune(document: OpenAPIDocument, selection: ResolvedSelection): SnipResult {
-  const inputPaths = document.paths ?? {}
-  const inputComponents = (document.components ?? {}) as Components
+interface PrunedPaths {
+  prunedPaths: Record<string, PathItem>
+  usedTags: Set<string>
+  schemeKeys: Set<string>
+}
 
-  // 1. Pruned paths + collect used tags and security-scheme keys.
+/** Collect string tags from an operation into the used set. */
+function collectOpTags(opRec: Record<string, unknown>, usedTags: Set<string>): void {
+  const tags = opRec.tags
+  if (!Array.isArray(tags)) return
+  for (const t of tags) if (typeof t === "string") usedTags.add(t)
+}
+
+/** Build one pruned path-item: selected ops plus shared path-item fields. */
+function buildPathItem(
+  item: PathItem,
+  methods: Set<string>,
+  usedTags: Set<string>,
+  schemeKeys: Set<string>,
+): Record<string, unknown> {
+  const itemRecord = item as Record<string, unknown>
+  const newItem: Record<string, unknown> = {}
+  for (const method of methods) {
+    const op = itemRecord[method]
+    if (!op || typeof op !== "object") continue
+    setOwn(newItem, method, clone(op))
+    const opRec = op as Record<string, unknown>
+    collectOpTags(opRec, usedTags)
+    collectSchemeKeys(opRec.security, schemeKeys)
+  }
+  // Path-item-level shared fields (parameters, summary, description, servers, $ref, x-*).
+  for (const [k, v] of Object.entries(itemRecord)) {
+    if (!(HTTP_METHODS as readonly string[]).includes(k)) {
+      setOwn(newItem, k, clone(v))
+    }
+  }
+  return newItem
+}
+
+/** Build pruned paths (selected ops + shared path-item fields) and collect tags/schemes. */
+function buildPrunedPaths(
+  inputPaths: Record<string, PathItem>,
+  selection: ResolvedSelection,
+): PrunedPaths {
   const prunedPaths: Record<string, PathItem> = {}
   const usedTags = new Set<string>()
   const schemeKeys = new Set<string>()
@@ -86,55 +121,46 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
   for (const [path, methods] of selection.selected) {
     const item = inputPaths[path]
     if (!item || typeof item !== "object") continue
-    const itemRecord = item as Record<string, unknown>
-    const newItem: Record<string, unknown> = {}
-
-    for (const method of methods) {
-      const op = itemRecord[method]
-      if (op && typeof op === "object") {
-        newItem[method] = clone(op)
-        const opRec = op as Record<string, unknown>
-        const tags = opRec.tags
-        if (Array.isArray(tags)) {
-          for (const t of tags) if (typeof t === "string") usedTags.add(t)
-        }
-        collectSchemeKeys(opRec.security, schemeKeys)
-      }
-    }
-    // Path-item-level shared fields (parameters, summary, description, servers, $ref, x-*).
-    for (const [k, v] of Object.entries(itemRecord)) {
-      if (!(HTTP_METHODS as readonly string[]).includes(k)) {
-        setOwn(newItem, k, clone(v))
-      }
-    }
+    const newItem = buildPathItem(item, methods, usedTags, schemeKeys)
     if (Object.keys(newItem).length > 0) setOwn(prunedPaths, path, newItem)
   }
+  return { prunedPaths, usedTags, schemeKeys }
+}
 
-  // A kept path-item may $ref another path (OAS 3.1 Path Item $ref). The target
-  // must survive in the output or the ref dangles, so keep it in full; follow
-  // chains too. Over-keeping is safe — the spec leaves conflict semantics open.
-  const referencedPaths = new Set<string>()
-  const followPathRefs = (item: unknown): void => {
+/**
+ * A kept path-item may `$ref` another path (OAS 3.1 Path Item $ref). The target
+ * must survive in the output or the ref dangles, so keep it in full; follow
+ * chains too. Over-keeping is safe — the spec leaves conflict semantics open.
+ */
+function keepReferencedPathTargets(
+  inputPaths: Record<string, PathItem>,
+  prunedPaths: Record<string, PathItem>,
+): void {
+  const referenced = new Set<string>()
+  const follow = (item: unknown): void => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return
     const ref = (item as Record<string, unknown>).$ref
     if (typeof ref !== "string" || !ref.startsWith("#/paths/")) return
     const key = decodePointer(ref.slice(1))[1]
-    if (key === undefined || referencedPaths.has(key)) return
+    if (key === undefined || referenced.has(key)) return
     const target = inputPaths[key]
     if (!target || typeof target !== "object") return // dangling — the invariant reports it
-    referencedPaths.add(key)
-    followPathRefs(target)
+    referenced.add(key)
+    follow(target)
   }
-  for (const item of Object.values(prunedPaths)) followPathRefs(item)
-  for (const key of referencedPaths) {
+  for (const item of Object.values(prunedPaths)) follow(item)
+  for (const key of referenced) {
     if (!prunedPaths[key]) setOwn(prunedPaths, key, clone(inputPaths[key]))
   }
+}
 
-  // Global security also keeps its referenced schemes alive.
-  collectSchemeKeys(document.security, schemeKeys)
-
-  // 2. Kept security-scheme bodies (by key) — these are walker roots so that any
-  //    component `$ref` inside a scheme body (e.g. an oauth2 flows schema) is kept.
+/** Walker roots: pruned paths, kept scheme bodies, and verbatim top-level fields. */
+function collectWalkerRoots(
+  document: OpenAPIDocument,
+  prunedPaths: Record<string, PathItem>,
+  inputComponents: Components,
+  schemeKeys: Set<string>,
+): Json[] {
   const inputSchemes = (inputComponents.securitySchemes ?? {}) as Record<string, Json>
   const keptSchemeBodies: Json[] = []
   for (const key of schemeKeys) {
@@ -142,7 +168,6 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
     if (body !== undefined) keptSchemeBodies.push(body)
   }
 
-  // 3. Walker roots: pruned paths, verbatim top-level fields, and kept scheme bodies.
   const verbatimRoots: Json[] = []
   for (const key of ["info", "servers", "externalDocs", "security", "tags"] as const) {
     const v = (document as Record<string, unknown>)[key]
@@ -152,10 +177,15 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
     if (!STRUCTURAL_TOP_KEYS.has(k) && v !== undefined) verbatimRoots.push(v as Json)
   }
 
-  const roots: Json[] = [prunedPaths as unknown as Json, ...keptSchemeBodies, ...verbatimRoots]
-  const { internal: reachable, external } = collectReachableRefs(roots, document)
+  return [prunedPaths as unknown as Json, ...keptSchemeBodies, ...verbatimRoots]
+}
 
-  // 4. Components keep-pass.
+/** Components keep-pass: keep an entry iff reachable (schemes also by key). */
+function keepComponents(
+  inputComponents: Components,
+  reachable: Set<string>,
+  schemeKeys: Set<string>,
+): Components {
   const outComponents: Components = {}
   for (const [section, entries] of Object.entries(inputComponents)) {
     if (!entries || typeof entries !== "object") continue
@@ -168,18 +198,28 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
     }
     if (Object.keys(kept).length > 0) setOwn(outComponents, section, kept)
   }
+  return outComponents
+}
 
-  // 5. Tags filter: keep only tags used by selected ops AND present in the source.
+/** Tags filter: keep only tags used by selected ops AND present in the source. */
+function filterUsedTags(document: OpenAPIDocument, usedTags: Set<string>): Tag[] {
   const outTags: Tag[] = []
-  if (Array.isArray(document.tags)) {
-    for (const t of document.tags) {
-      if (t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string") {
-        if (usedTags.has((t as { name: string }).name)) outTags.push(clone(t) as Tag)
-      }
+  if (!Array.isArray(document.tags)) return outTags
+  for (const t of document.tags) {
+    if (t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string") {
+      if (usedTags.has((t as { name: string }).name)) outTags.push(clone(t) as Tag)
     }
   }
+  return outTags
+}
 
-  // 6. Assemble output document (webhooks intentionally dropped).
+/** Assemble the output document (webhooks intentionally dropped). */
+function assembleOutput(
+  document: OpenAPIDocument,
+  prunedPaths: Record<string, PathItem>,
+  outComponents: Components,
+  outTags: Tag[],
+): OpenAPIDocument {
   const out: OpenAPIDocument = { openapi: document.openapi }
   if (document.info !== undefined) out.info = clone(document.info) as Json
   if (document.servers !== undefined) out.servers = clone(document.servers) as Json
@@ -193,8 +233,18 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
   out.paths = prunedPaths
   if (Object.keys(outComponents).length > 0) out.components = outComponents
   if (outTags.length > 0) out.tags = outTags
+  return out
+}
 
-  // 7. Stats.
+function computeStats(
+  document: OpenAPIDocument,
+  out: OpenAPIDocument,
+  selection: ResolvedSelection,
+  inputComponents: Components,
+  outComponents: Components,
+  reachable: Set<string>,
+  external: Set<string>,
+): SnipStats {
   const operationsBefore = [...enumerateOperations(document)].length
   // Count from the assembled output: path-item $ref targets add operations.
   const operationsAfter = [...enumerateOperations(out)].length
@@ -204,14 +254,17 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
     after: sectionCount(outComponents[section] as Record<string, unknown> | undefined),
   })
 
-  const stats: SnipStats = {
+  return {
     selection: {
       matched: selection.matched,
       excluded: selection.excluded,
       selected: operationsAfter,
     },
     operations: { before: operationsBefore, after: operationsAfter },
-    paths: { before: Object.keys(inputPaths).length, after: Object.keys(prunedPaths).length },
+    paths: {
+      before: Object.keys(document.paths ?? {}).length,
+      after: Object.keys(out.paths ?? {}).length,
+    },
     components: {
       schemas: componentStat("schemas"),
       responses: componentStat("responses"),
@@ -232,8 +285,39 @@ export function prune(document: OpenAPIDocument, selection: ResolvedSelection): 
       after: JSON.stringify(out).length,
     },
   }
+}
 
-  // 8. Always-on invariant: the output must have no dangling internal $ref.
+/**
+ * Build the minimal document for `selection`. Pure: the input document is not
+ * mutated. Always runs {@link assertNoDanglingInternalRefs} on the result.
+ */
+export function prune(document: OpenAPIDocument, selection: ResolvedSelection): SnipResult {
+  const inputPaths = document.paths ?? {}
+  const inputComponents = (document.components ?? {}) as Components
+
+  const { prunedPaths, usedTags, schemeKeys } = buildPrunedPaths(inputPaths, selection)
+  keepReferencedPathTargets(inputPaths, prunedPaths)
+
+  // Global security also keeps its referenced schemes alive.
+  collectSchemeKeys(document.security, schemeKeys)
+
+  const roots = collectWalkerRoots(document, prunedPaths, inputComponents, schemeKeys)
+  const { internal: reachable, external } = collectReachableRefs(roots, document)
+
+  const outComponents = keepComponents(inputComponents, reachable, schemeKeys)
+  const outTags = filterUsedTags(document, usedTags)
+  const out = assembleOutput(document, prunedPaths, outComponents, outTags)
+  const stats = computeStats(
+    document,
+    out,
+    selection,
+    inputComponents,
+    outComponents,
+    reachable,
+    external,
+  )
+
+  // Always-on invariant: the output must have no dangling internal $ref.
   assertNoDanglingInternalRefs(out)
 
   return { document: out, stats }

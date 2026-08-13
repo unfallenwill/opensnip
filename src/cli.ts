@@ -8,6 +8,8 @@
  */
 
 import { readFile, writeFile } from "node:fs/promises"
+import { realpathSync } from "node:fs"
+import { pathToFileURL } from "node:url"
 import { snip } from "./index"
 import type { OperationGroup } from "./list"
 import { listOperations } from "./list"
@@ -114,13 +116,7 @@ export function parseArgs(argv: string[]): CliOptions {
   }
 
   // Normalise --flag=value into --flag value.
-  const args: string[] = []
-  for (const a of argv) {
-    if (a.startsWith("--") && a.includes("=")) {
-      const i = a.indexOf("=")
-      args.push(a.slice(0, i), a.slice(i + 1))
-    } else args.push(a)
-  }
+  const args = normalizeFlags(argv)
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
@@ -129,16 +125,10 @@ export function parseArgs(argv: string[]): CliOptions {
       boolFlags[a]()
       continue
     }
-    const listFn = listFlags[a]
-    const strFn = stringFlags[a]
-    const fn = listFn ?? strFn
+    const fn = listFlags[a] ?? stringFlags[a]
     if (fn) {
-      const v = args[++i]?.trim()
-      // A value may never look like another flag (a lone "-" is allowed).
-      if (v === undefined || (v.startsWith("-") && v !== "-")) {
-        throw new SnipUsageError(`Flag ${a} requires a value.`)
-      }
-      fn(v)
+      fn(nextValue(args, i, a))
+      i++
       continue
     }
     if (!a.startsWith("-")) {
@@ -152,6 +142,28 @@ export function parseArgs(argv: string[]): CliOptions {
     throw new SnipUsageError(`Unknown option "${a}".`)
   }
   return o
+}
+
+/** Split --flag=value arguments into --flag value pairs. */
+function normalizeFlags(argv: string[]): string[] {
+  const args: string[] = []
+  for (const a of argv) {
+    if (a.startsWith("--") && a.includes("=")) {
+      const i = a.indexOf("=")
+      args.push(a.slice(0, i), a.slice(i + 1))
+    } else args.push(a)
+  }
+  return args
+}
+
+/** Read the value following a flag at index `i`; rejects flag-like values. */
+function nextValue(args: string[], i: number, flag: string): string {
+  const v = args[i + 1]?.trim()
+  // A value may never look like another flag (a lone "-" is allowed).
+  if (v === undefined || (v.startsWith("-") && v !== "-")) {
+    throw new SnipUsageError(`Flag ${flag} requires a value.`)
+  }
+  return v
 }
 
 export function printList(groups: OperationGroup[]): void {
@@ -236,135 +248,159 @@ export function printReport(stats: SnipStats): void {
   process.stdout.write(`${lines.join("\n")}\n`)
 }
 
-async function main(): Promise<number> {
-  let o: CliOptions
-  try {
-    o = parseArgs(process.argv.slice(2))
-  } catch (e) {
-    if (e instanceof SnipUsageError) {
-      process.stderr.write(`${e.message}\n`)
-      return 2
-    }
-    throw e
+/** Expected CLI failure carrying its exit code and message. */
+class CliExit extends Error {
+  readonly code: number
+  constructor(code: number, message: string) {
+    super(message)
+    this.code = code
   }
-  if (o.help) {
-    process.stdout.write(`${HELP}\n`)
-    return 0
-  }
-
-  // Read input (stray whitespace on the path is trimmed in parseArgs).
-  let text: string
-  let filenameHint: string | undefined
-  if (o.input) {
-    try {
-      text = await readFile(o.input, "utf8")
-      filenameHint = o.input
-    } catch (e) {
-      if (isErrnoException(e) && e.code === "ENOENT") {
-        process.stderr.write(`Input file not found: ${o.input}\n`)
-      } else {
-        process.stderr.write(`Cannot read input file: ${o.input} (${errMsg(e)})\n`)
-      }
-      return 1
-    }
-  } else if (process.stdin.isTTY) {
-    process.stderr.write("No input. Pass a file path or pipe a spec via stdin.\n")
-    return 2
-  } else {
-    try {
-      text = await readStdin()
-    } catch (e) {
-      process.stderr.write(`Cannot read from stdin (${errMsg(e)})\n`)
-      return 1
-    }
-  }
-
-  const inputFormat = detectFormat(text, filenameHint)
-  let document: OpenAPIDocument
-  try {
-    document = parseSpec(text, inputFormat)
-  } catch (e) {
-    process.stderr.write(`Failed to parse input as ${inputFormat}: ${errMsg(e)}\n`)
-    return 1
-  }
-
-  if (o.list) {
-    const listOptions: Parameters<typeof listOperations>[1] = {}
-    const tagFilter = o.tags[0]
-    if (tagFilter !== undefined) listOptions.tag = tagFilter
-    if (o.search !== undefined) listOptions.search = o.search
-    printList(listOperations(document, listOptions))
-    return 0
-  }
-
-  let selector: SnipSelector
-  try {
-    selector = buildSelector(o)
-  } catch (e) {
-    if (e instanceof SnipUsageError) {
-      process.stderr.write(`${e.message}\n`)
-      return 2
-    }
-    throw e
-  }
-
-  let result: SnipResult
-  try {
-    result = snip(document, selector)
-  } catch (e) {
-    if (e instanceof SnipUsageError) {
-      process.stderr.write(`${e.message}\n`)
-      return 2
-    }
-    if (e instanceof SnipSelectionError) {
-      process.stderr.write(`${e.message}\n`)
-      return 3
-    }
-    throw e
-  }
-
-  if (o.dryRun) {
-    printReport(result.stats)
-    return 0
-  }
-
-  if (o.validate) {
-    const externals = findExternalRefs(result.document)
-    if (externals.length > 0) {
-      process.stderr.write(
-        `Warning: the output contains ${externals.length} external $ref(s); ` +
-          `validation will resolve them (network/file access). E.g. ${externals[0]}\n`,
-      )
-    }
-    try {
-      await validateDocument(result.document)
-    } catch (e) {
-      process.stderr.write(`Validation failed: ${(e as Error).message}\n`)
-      return 1
-    }
-  }
-
-  const format = resolveFormat(o.format, o.output, inputFormat)
-  const output = serialize(result.document, format, o.pretty)
-
-  if (o.output) {
-    try {
-      await writeFile(o.output, `${output}\n`, "utf8")
-    } catch (e) {
-      if (isErrnoException(e) && e.code === "ENOENT") {
-        process.stderr.write(`Cannot write output: directory does not exist for ${o.output}\n`)
-      } else {
-        process.stderr.write(`Cannot write output file: ${o.output} (${errMsg(e)})\n`)
-      }
-      return 1
-    }
-  } else {
-    process.stdout.write(`${output}\n`)
-  }
-  return 0
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** Read the spec text from a file or stdin. */
+async function readInput(
+  o: CliOptions,
+): Promise<{ text: string; filenameHint: string | undefined }> {
+  if (o.input) {
+    try {
+      return { text: await readFile(o.input, "utf8"), filenameHint: o.input }
+    } catch (e) {
+      if (isErrnoException(e) && e.code === "ENOENT") {
+        throw new CliExit(1, `Input file not found: ${o.input}`)
+      }
+      throw new CliExit(1, `Cannot read input file: ${o.input} (${errMsg(e)})`)
+    }
+  }
+  if (process.stdin.isTTY) {
+    throw new CliExit(2, "No input. Pass a file path or pipe a spec via stdin.")
+  }
+  try {
+    return { text: await readStdin(), filenameHint: undefined }
+  } catch (e) {
+    throw new CliExit(1, `Cannot read from stdin (${errMsg(e)})`)
+  }
+}
+
+/** Parse text into a document, exiting 1 with a friendly message on failure. */
+function parseDocument(
+  text: string,
+  filenameHint: string | undefined,
+): { document: OpenAPIDocument; format: Format } {
+  const format = detectFormat(text, filenameHint)
+  try {
+    return { document: parseSpec(text, format), format }
+  } catch (e) {
+    throw new CliExit(1, `Failed to parse input as ${format}: ${errMsg(e)}`)
+  }
+}
+
+/** Build the selector, mapping usage errors to exit code 2. */
+function buildSelectorOrExit(o: CliOptions): SnipSelector {
+  try {
+    return buildSelector(o)
+  } catch (e) {
+    if (e instanceof SnipUsageError) throw new CliExit(2, e.message)
+    throw e
+  }
+}
+
+/** Run snip, mapping usage errors to 2 and empty selections to 3. */
+function snipOrExit(document: OpenAPIDocument, selector: SnipSelector): SnipResult {
+  try {
+    return snip(document, selector)
+  } catch (e) {
+    if (e instanceof SnipUsageError) throw new CliExit(2, e.message)
+    if (e instanceof SnipSelectionError) throw new CliExit(3, e.message)
+    throw e
+  }
+}
+
+/** Optionally validate the output; warns about external refs before resolving them. */
+async function validateOrExit(o: CliOptions, result: SnipResult): Promise<void> {
+  if (!o.validate) return
+  const externals = findExternalRefs(result.document)
+  if (externals.length > 0) {
+    process.stderr.write(
+      `Warning: the output contains ${externals.length} external $ref(s); ` +
+        `validation will resolve them (network/file access). E.g. ${externals[0]}\n`,
+    )
+  }
+  try {
+    await validateDocument(result.document)
+  } catch (e) {
+    throw new CliExit(1, `Validation failed: ${errMsg(e)}`)
+  }
+}
+
+/** Serialize and write the result to the output file or stdout. */
+async function writeOutput(o: CliOptions, result: SnipResult, inputFormat: Format): Promise<void> {
+  const format = resolveFormat(o.format, o.output, inputFormat)
+  const output = serialize(result.document, format, o.pretty)
+  if (!o.output) {
+    process.stdout.write(`${output}\n`)
+    return
+  }
+  try {
+    await writeFile(o.output, `${output}\n`, "utf8")
+  } catch (e) {
+    if (isErrnoException(e) && e.code === "ENOENT") {
+      throw new CliExit(1, `Cannot write output: directory does not exist for ${o.output}`)
+    }
+    throw new CliExit(1, `Cannot write output file: ${o.output} (${errMsg(e)})`)
+  }
+}
+
+async function main(): Promise<number> {
+  try {
+    const o = parseArgsOrExit(process.argv.slice(2))
+    if (o.help) {
+      process.stdout.write(`${HELP}\n`)
+      return 0
+    }
+
+    const { text, filenameHint } = await readInput(o)
+    const { document, format: inputFormat } = parseDocument(text, filenameHint)
+
+    if (o.list) {
+      const listOptions: Parameters<typeof listOperations>[1] = {}
+      const tagFilter = o.tags[0]
+      if (tagFilter !== undefined) listOptions.tag = tagFilter
+      if (o.search !== undefined) listOptions.search = o.search
+      printList(listOperations(document, listOptions))
+      return 0
+    }
+
+    const result = snipOrExit(document, buildSelectorOrExit(o))
+    if (o.dryRun) {
+      printReport(result.stats)
+      return 0
+    }
+
+    await validateOrExit(o, result)
+    await writeOutput(o, result, inputFormat)
+    return 0
+  } catch (e) {
+    if (e instanceof CliExit) {
+      process.stderr.write(`${e.message}\n`)
+      return e.code
+    }
+    throw e
+  }
+}
+
+/** Parse CLI args, mapping usage errors to exit code 2. */
+function parseArgsOrExit(argv: string[]): CliOptions {
+  try {
+    return parseArgs(argv)
+  } catch (e) {
+    if (e instanceof SnipUsageError) throw new CliExit(2, e.message)
+    throw e
+  }
+}
+
+// import.meta.url is the realpath; argv[1] may be a symlink (npm global bins),
+// so resolve it before comparing.
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1] ?? "")).href) {
   main()
     .then((code) => {
       process.exitCode = code
