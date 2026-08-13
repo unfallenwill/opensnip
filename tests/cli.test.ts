@@ -171,3 +171,34 @@ describe("cli — exclude", () => {
     expect(countOps(JSON.parse(stdout))).toBe(4); // 5 in tag - 1 excluded
   });
 });
+
+describe("cli — friendly error handling", () => {
+  it("trims a stray leading space on the input path", () => {
+    const { code, stderr } = run([` ${REAL}`, "--operation", "get_canvas_details", "--format", "json"]);
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+  });
+
+  it("reports a friendly message for a missing input file (exit 1)", () => {
+    const missing = path.join(tmp, "does-not-exist.json");
+    const { code, stderr } = run([missing, "--operation", "x"]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("Input file not found:");
+    expect(stderr).toContain(missing);
+  });
+
+  it("reports a friendly message for unparseable input (exit 1)", () => {
+    const broken = path.join(tmp, "broken.json");
+    writeFileSync(broken, "{ this is not valid json");
+    const { code, stderr } = run([broken, "--operation", "x"]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("Failed to parse input as json");
+  });
+
+  it("reports a friendly message when the output directory is missing (exit 1)", () => {
+    const out = path.join(tmp, "no-such-dir", "out.json");
+    const { code, stderr } = run([REAL, "--operation", "get_canvas_details", "-o", out]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("Cannot write output");
+  });
+});

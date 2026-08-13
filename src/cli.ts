@@ -14,7 +14,7 @@ import { detectFormat, parseSpec, resolveFormat, serialize } from "./parse";
 import { validateDocument } from "./validate";
 import { SnipSelectionError, SnipUsageError } from "./types";
 import type { Format } from "./parse";
-import type { SnipSelector, SnipStats } from "./types";
+import type { OpenAPIDocument, SnipSelector, SnipStats } from "./types";
 
 interface CliOptions {
   input?: string;
@@ -121,14 +121,14 @@ function parseArgs(argv: string[]): CliOptions {
     const listFn = listFlags[a];
     const strFn = stringFlags[a];
     if (listFn || strFn) {
-      const v = args[++i];
+      const v = args[++i]?.trim();
       if (v === undefined) throw new SnipUsageError(`Flag ${a} requires a value.`);
       if (listFn) listFn(v);
       else strFn!(v);
       continue;
     }
     if (!a.startsWith("-")) {
-      if (o.input === undefined) o.input = a;
+      if (o.input === undefined) o.input = a.trim();
       else throw new SnipUsageError(`Unexpected positional argument "${a}". Only one input file is allowed.`);
       continue;
     }
@@ -163,6 +163,14 @@ function readStdin(): Promise<string> {
     process.stdin.on("end", () => resolve(data));
     process.stdin.on("error", reject);
   });
+}
+
+function isErrnoException(e: unknown): e is NodeJS.ErrnoException {
+  return e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string";
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 function pct(stats: SnipStats): string {
@@ -204,21 +212,41 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  // Read input.
+  // Read input (stray whitespace on the path is trimmed in parseArgs).
   let text: string;
   let filenameHint: string | undefined;
   if (o.input) {
-    text = await readFile(o.input, "utf8");
-    filenameHint = o.input;
+    try {
+      text = await readFile(o.input, "utf8");
+      filenameHint = o.input;
+    } catch (e) {
+      if (isErrnoException(e) && e.code === "ENOENT") {
+        process.stderr.write(`Input file not found: ${o.input}\n`);
+      } else {
+        process.stderr.write(`Cannot read input file: ${o.input} (${errMsg(e)})\n`);
+      }
+      return 1;
+    }
   } else if (process.stdin.isTTY) {
     process.stderr.write("No input. Pass a file path or pipe a spec via stdin.\n");
     return 2;
   } else {
-    text = await readStdin();
+    try {
+      text = await readStdin();
+    } catch (e) {
+      process.stderr.write(`Cannot read from stdin (${errMsg(e)})\n`);
+      return 1;
+    }
   }
 
   const inputFormat = detectFormat(text, filenameHint);
-  const document = parseSpec(text, inputFormat);
+  let document: OpenAPIDocument;
+  try {
+    document = parseSpec(text, inputFormat);
+  } catch (e) {
+    process.stderr.write(`Failed to parse input as ${inputFormat}: ${errMsg(e)}\n`);
+    return 1;
+  }
   const selector = buildSelector(o);
 
   let result;
@@ -254,7 +282,16 @@ async function main(): Promise<number> {
   const output = serialize(result.document, format, o.pretty);
 
   if (o.output) {
-    await writeFile(o.output, output + "\n", "utf8");
+    try {
+      await writeFile(o.output, output + "\n", "utf8");
+    } catch (e) {
+      if (isErrnoException(e) && e.code === "ENOENT") {
+        process.stderr.write(`Cannot write output: directory does not exist for ${o.output}\n`);
+      } else {
+        process.stderr.write(`Cannot write output file: ${o.output} (${errMsg(e)})\n`);
+      }
+      return 1;
+    }
   } else {
     process.stdout.write(output + "\n");
   }
@@ -266,6 +303,6 @@ main()
     process.exitCode = code;
   })
   .catch((e) => {
-    process.stderr.write(`${(e as Error).message ?? e}\n`);
+    process.stderr.write(`opensnip: ${errMsg(e)}\n`);
     process.exitCode = 1;
   });
