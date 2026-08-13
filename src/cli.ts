@@ -7,30 +7,31 @@
  * 2 usage error (no selector), 3 selection matched nothing.
  */
 
-import { readFile, writeFile } from "node:fs/promises";
-import { snip } from "./index";
-import { parseEndpoint } from "./select";
-import { detectFormat, parseSpec, resolveFormat, serialize } from "./parse";
-import { validateDocument } from "./validate";
-import { SnipSelectionError, SnipUsageError } from "./types";
-import type { Format } from "./parse";
-import type { OpenAPIDocument, SnipSelector, SnipStats } from "./types";
+import { readFile, writeFile } from "node:fs/promises"
+import { snip } from "./index"
+import type { Format } from "./parse"
+import { detectFormat, parseSpec, resolveFormat, serialize } from "./parse"
+import { findExternalRefs } from "./refs"
+import { parseEndpoint } from "./select"
+import type { OpenAPIDocument, SnipResult, SnipSelector, SnipStats } from "./types"
+import { SnipSelectionError, SnipUsageError } from "./types"
+import { validateDocument } from "./validate"
 
-interface CliOptions {
-  input?: string;
-  operations: string[];
-  tags: string[];
-  paths: string[];
-  endpoints: string[];
-  excludeOperations: string[];
-  excludeTags: string[];
-  excludePaths: string[];
-  output?: string;
-  format?: Format;
-  pretty: boolean;
-  validate: boolean;
-  dryRun: boolean;
-  help: boolean;
+export interface CliOptions {
+  input?: string
+  operations: string[]
+  tags: string[]
+  paths: string[]
+  endpoints: string[]
+  excludeOperations: string[]
+  excludeTags: string[]
+  excludePaths: string[]
+  output?: string
+  format?: Format
+  pretty: boolean
+  validate: boolean
+  dryRun: boolean
+  help: boolean
 }
 
 const HELP = `opensnip — cut large OpenAPI specs down to exactly what you need.
@@ -60,9 +61,9 @@ Behavior:
   --dry-run                 print a stats report only; no spec output
   -h, --help                show this help
 
-Exit codes: 0 ok, 1 error, 2 usage error, 3 no match.`;
+Exit codes: 0 ok, 1 error, 2 usage error, 3 no match.`
 
-function parseArgs(argv: string[]): CliOptions {
+export function parseArgs(argv: string[]): CliOptions {
   const o: CliOptions = {
     operations: [],
     tags: [],
@@ -75,7 +76,7 @@ function parseArgs(argv: string[]): CliOptions {
     validate: false,
     dryRun: false,
     help: false,
-  };
+  }
 
   const listFlags: Record<string, (v: string) => void> = {
     "--operation": (v) => o.operations.push(v),
@@ -85,104 +86,110 @@ function parseArgs(argv: string[]): CliOptions {
     "--exclude-operation": (v) => o.excludeOperations.push(v),
     "--exclude-tag": (v) => o.excludeTags.push(v),
     "--exclude-path": (v) => o.excludePaths.push(v),
-  };
+  }
   const stringFlags: Record<string, (v: string) => void> = {
     "-o": (v) => (o.output = v),
     "--output": (v) => (o.output = v),
     "--format": (v) => {
-      if (v !== "json" && v !== "yaml") throw new SnipUsageError(`--format must be "json" or "yaml", got "${v}"`);
-      o.format = v;
+      if (v !== "json" && v !== "yaml")
+        throw new SnipUsageError(`--format must be "json" or "yaml", got "${v}"`)
+      o.format = v
     },
-  };
+  }
   const boolFlags: Record<string, () => void> = {
     "--pretty": () => (o.pretty = true),
     "--validate": () => (o.validate = true),
     "--dry-run": () => (o.dryRun = true),
     "-h": () => (o.help = true),
     "--help": () => (o.help = true),
-  };
+  }
 
   // Normalise --flag=value into --flag value.
-  const args: string[] = [];
+  const args: string[] = []
   for (const a of argv) {
     if (a.startsWith("--") && a.includes("=")) {
-      const i = a.indexOf("=");
-      args.push(a.slice(0, i), a.slice(i + 1));
-    } else args.push(a);
+      const i = a.indexOf("=")
+      args.push(a.slice(0, i), a.slice(i + 1))
+    } else args.push(a)
   }
 
   for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) continue;
+    const a = args[i]
+    if (a === undefined) continue
     if (boolFlags[a]) {
-      boolFlags[a]();
-      continue;
+      boolFlags[a]()
+      continue
     }
-    const listFn = listFlags[a];
-    const strFn = stringFlags[a];
-    if (listFn || strFn) {
-      const v = args[++i]?.trim();
-      if (v === undefined) throw new SnipUsageError(`Flag ${a} requires a value.`);
-      if (listFn) listFn(v);
-      else strFn!(v);
-      continue;
+    const listFn = listFlags[a]
+    const strFn = stringFlags[a]
+    const fn = listFn ?? strFn
+    if (fn) {
+      const v = args[++i]?.trim()
+      // A value may never look like another flag (a lone "-" is allowed).
+      if (v === undefined || (v.startsWith("-") && v !== "-")) {
+        throw new SnipUsageError(`Flag ${a} requires a value.`)
+      }
+      fn(v)
+      continue
     }
     if (!a.startsWith("-")) {
-      if (o.input === undefined) o.input = a.trim();
-      else throw new SnipUsageError(`Unexpected positional argument "${a}". Only one input file is allowed.`);
-      continue;
+      if (o.input === undefined) o.input = a.trim()
+      else
+        throw new SnipUsageError(
+          `Unexpected positional argument "${a}". Only one input file is allowed.`,
+        )
+      continue
     }
-    throw new SnipUsageError(`Unknown option "${a}".`);
+    throw new SnipUsageError(`Unknown option "${a}".`)
   }
-  return o;
+  return o
 }
 
-function buildSelector(o: CliOptions): SnipSelector {
-  const hasExclude =
-    o.excludeOperations.length + o.excludeTags.length + o.excludePaths.length > 0;
-  return {
-    operations: o.operations.length ? o.operations : undefined,
-    tags: o.tags.length ? o.tags : undefined,
-    paths: o.paths.length ? o.paths : undefined,
-    endpoints: o.endpoints.length ? o.endpoints.map(parseEndpoint) : undefined,
-    exclude: hasExclude
-      ? {
-          operations: o.excludeOperations.length ? o.excludeOperations : undefined,
-          tags: o.excludeTags.length ? o.excludeTags : undefined,
-          paths: o.excludePaths.length ? o.excludePaths : undefined,
-        }
-      : undefined,
-  };
+export function buildSelector(o: CliOptions): SnipSelector {
+  const hasExclude = o.excludeOperations.length + o.excludeTags.length + o.excludePaths.length > 0
+  const selector: SnipSelector = {}
+  if (o.operations.length) selector.operations = o.operations
+  if (o.tags.length) selector.tags = o.tags
+  if (o.paths.length) selector.paths = o.paths
+  if (o.endpoints.length) selector.endpoints = o.endpoints.map(parseEndpoint)
+  if (hasExclude) {
+    const exclude: NonNullable<SnipSelector["exclude"]> = {}
+    if (o.excludeOperations.length) exclude.operations = o.excludeOperations
+    if (o.excludeTags.length) exclude.tags = o.excludeTags
+    if (o.excludePaths.length) exclude.paths = o.excludePaths
+    selector.exclude = exclude
+  }
+  return selector
 }
 
 function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
-    let data = "";
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (c) => (data += c));
-    process.stdin.on("end", () => resolve(data));
-    process.stdin.on("error", reject);
-  });
+    let data = ""
+    process.stdin.setEncoding("utf8")
+    process.stdin.on("data", (c) => (data += c))
+    process.stdin.on("end", () => resolve(data))
+    process.stdin.on("error", reject)
+  })
 }
 
-function isErrnoException(e: unknown): e is NodeJS.ErrnoException {
-  return e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string";
+export function isErrnoException(e: unknown): e is NodeJS.ErrnoException {
+  return e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string"
 }
 
-function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+export function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
-function pct(stats: SnipStats): string {
-  const before = stats.bytes.before;
-  if (before === 0) return "0%";
-  const reduction = Math.round((1 - stats.bytes.after / before) * 100);
-  return `${reduction >= 0 ? "-" : "+"}${Math.abs(reduction)}%`;
+export function pct(stats: SnipStats): string {
+  const before = stats.bytes.before
+  if (before === 0) return "0%"
+  const reduction = Math.round((1 - stats.bytes.after / before) * 100)
+  return `${reduction >= 0 ? "-" : "+"}${Math.abs(reduction)}%`
 }
 
-function printReport(stats: SnipStats): void {
-  const c = stats.components;
-  const fmt = (p: { before: number; after: number }): string => `${p.after}/${p.before}`;
+export function printReport(stats: SnipStats): void {
+  const c = stats.components
+  const fmt = (p: { before: number; after: number }): string => `${p.after}/${p.before}`
   const lines = [
     "Selected:",
     `  operations: ${stats.selection.selected}  (matched ${stats.selection.matched}, excluded ${stats.selection.excluded})`,
@@ -201,108 +208,135 @@ function printReport(stats: SnipStats): void {
     "",
     `Refs:  ${stats.refs.internalFollowed} internal, ${stats.refs.externalSeen} external`,
     `Bytes: ${stats.bytes.before} → ${stats.bytes.after} (${pct(stats)})`,
-  ];
-  process.stdout.write(lines.join("\n") + "\n");
+  ]
+  process.stdout.write(`${lines.join("\n")}\n`)
 }
 
 async function main(): Promise<number> {
-  const o = parseArgs(process.argv.slice(2));
+  let o: CliOptions
+  try {
+    o = parseArgs(process.argv.slice(2))
+  } catch (e) {
+    if (e instanceof SnipUsageError) {
+      process.stderr.write(`${e.message}\n`)
+      return 2
+    }
+    throw e
+  }
   if (o.help) {
-    process.stdout.write(HELP + "\n");
-    return 0;
+    process.stdout.write(`${HELP}\n`)
+    return 0
   }
 
   // Read input (stray whitespace on the path is trimmed in parseArgs).
-  let text: string;
-  let filenameHint: string | undefined;
+  let text: string
+  let filenameHint: string | undefined
   if (o.input) {
     try {
-      text = await readFile(o.input, "utf8");
-      filenameHint = o.input;
+      text = await readFile(o.input, "utf8")
+      filenameHint = o.input
     } catch (e) {
       if (isErrnoException(e) && e.code === "ENOENT") {
-        process.stderr.write(`Input file not found: ${o.input}\n`);
+        process.stderr.write(`Input file not found: ${o.input}\n`)
       } else {
-        process.stderr.write(`Cannot read input file: ${o.input} (${errMsg(e)})\n`);
+        process.stderr.write(`Cannot read input file: ${o.input} (${errMsg(e)})\n`)
       }
-      return 1;
+      return 1
     }
   } else if (process.stdin.isTTY) {
-    process.stderr.write("No input. Pass a file path or pipe a spec via stdin.\n");
-    return 2;
+    process.stderr.write("No input. Pass a file path or pipe a spec via stdin.\n")
+    return 2
   } else {
     try {
-      text = await readStdin();
+      text = await readStdin()
     } catch (e) {
-      process.stderr.write(`Cannot read from stdin (${errMsg(e)})\n`);
-      return 1;
+      process.stderr.write(`Cannot read from stdin (${errMsg(e)})\n`)
+      return 1
     }
   }
 
-  const inputFormat = detectFormat(text, filenameHint);
-  let document: OpenAPIDocument;
+  const inputFormat = detectFormat(text, filenameHint)
+  let document: OpenAPIDocument
   try {
-    document = parseSpec(text, inputFormat);
+    document = parseSpec(text, inputFormat)
   } catch (e) {
-    process.stderr.write(`Failed to parse input as ${inputFormat}: ${errMsg(e)}\n`);
-    return 1;
+    process.stderr.write(`Failed to parse input as ${inputFormat}: ${errMsg(e)}\n`)
+    return 1
   }
-  const selector = buildSelector(o);
-
-  let result;
+  let selector: SnipSelector
   try {
-    result = snip(document, selector);
+    selector = buildSelector(o)
   } catch (e) {
     if (e instanceof SnipUsageError) {
-      process.stderr.write(`${e.message}\n`);
-      return 2;
+      process.stderr.write(`${e.message}\n`)
+      return 2
+    }
+    throw e
+  }
+
+  let result: SnipResult
+  try {
+    result = snip(document, selector)
+  } catch (e) {
+    if (e instanceof SnipUsageError) {
+      process.stderr.write(`${e.message}\n`)
+      return 2
     }
     if (e instanceof SnipSelectionError) {
-      process.stderr.write(`${e.message}\n`);
-      return 3;
+      process.stderr.write(`${e.message}\n`)
+      return 3
     }
-    throw e;
+    throw e
   }
 
   if (o.dryRun) {
-    printReport(result.stats);
-    return 0;
+    printReport(result.stats)
+    return 0
   }
 
   if (o.validate) {
+    const externals = findExternalRefs(result.document)
+    if (externals.length > 0) {
+      process.stderr.write(
+        `Warning: the output contains ${externals.length} external $ref(s); ` +
+          `validation will resolve them (network/file access). E.g. ${externals[0]}\n`,
+      )
+    }
     try {
-      await validateDocument(result.document);
+      await validateDocument(result.document)
     } catch (e) {
-      process.stderr.write(`Validation failed: ${(e as Error).message}\n`);
-      return 1;
+      process.stderr.write(`Validation failed: ${(e as Error).message}\n`)
+      return 1
     }
   }
 
-  const format = resolveFormat(o.format, o.output, inputFormat);
-  const output = serialize(result.document, format, o.pretty);
+  const format = resolveFormat(o.format, o.output, inputFormat)
+  const output = serialize(result.document, format, o.pretty)
 
   if (o.output) {
     try {
-      await writeFile(o.output, output + "\n", "utf8");
+      await writeFile(o.output, `${output}\n`, "utf8")
     } catch (e) {
       if (isErrnoException(e) && e.code === "ENOENT") {
-        process.stderr.write(`Cannot write output: directory does not exist for ${o.output}\n`);
+        process.stderr.write(`Cannot write output: directory does not exist for ${o.output}\n`)
       } else {
-        process.stderr.write(`Cannot write output file: ${o.output} (${errMsg(e)})\n`);
+        process.stderr.write(`Cannot write output file: ${o.output} (${errMsg(e)})\n`)
       }
-      return 1;
+      return 1
     }
   } else {
-    process.stdout.write(output + "\n");
+    process.stdout.write(`${output}\n`)
   }
-  return 0;
+  return 0
 }
 
-main()
-  .then((code) => {
-    process.exitCode = code;
-  })
-  .catch((e) => {
-    process.stderr.write(`opensnip: ${errMsg(e)}\n`);
-    process.exitCode = 1;
-  });
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main()
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((e) => {
+      process.stderr.write(`opensnip: ${errMsg(e)}\n`)
+      process.exitCode = 1
+    })
+}

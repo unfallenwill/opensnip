@@ -38,10 +38,7 @@
   "components": {
     "schemas": {
       "Pet": {
-        "oneOf": [
-          { "$ref": "#/components/schemas/Dog" },
-          { "$ref": "#/components/schemas/Cat" }
-        ],
+        "oneOf": [{ "$ref": "#/components/schemas/Dog" }, { "$ref": "#/components/schemas/Cat" }],
         "discriminator": {
           "propertyName": "kind",
           "mapping": {
@@ -74,8 +71,14 @@
         ],
         "discriminator": { "propertyName": "type" }
       },
-      "Circle": { "type": "object", "properties": { "type": { "const": "circle" }, "r": { "type": "number" } } },
-      "Square": { "type": "object", "properties": { "type": { "const": "square" }, "side": { "type": "number" } } }
+      "Circle": {
+        "type": "object",
+        "properties": { "type": { "const": "circle" }, "r": { "type": "number" } }
+      },
+      "Square": {
+        "type": "object",
+        "properties": { "type": { "const": "square" }, "side": { "type": "number" } }
+      }
     }
   }
 }

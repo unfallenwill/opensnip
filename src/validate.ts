@@ -9,9 +9,9 @@
  * of the zero-dependency core (`opensnip`). The CLI bundles it directly.
  */
 
-import SwaggerParser from "@apidevtools/swagger-parser";
-import type { OpenAPI } from "openapi-types";
-import type { OpenAPIDocument } from "./types";
+import SwaggerParser from "@apidevtools/swagger-parser"
+import type { OpenAPI } from "openapi-types"
+import type { OpenAPIDocument } from "./types"
 
 /**
  * Validate an OpenAPI document with swagger-parser. Rejects on structural
@@ -22,9 +22,9 @@ import type { OpenAPIDocument } from "./types";
  * `--validate`, or should be validated after external refs are resolved.
  */
 export async function validateDocument(document: OpenAPIDocument): Promise<void> {
-  const clone = structuredClone(document);
+  const clone = structuredClone(document)
   await SwaggerParser.validate(clone as unknown as OpenAPI.Document, {
     dereference: { circular: "ignore" },
     continueOnError: false,
-  });
+  })
 }

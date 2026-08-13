@@ -6,40 +6,42 @@
  * lives in the CLI. `js-yaml` is the only dependency, used only here.
  */
 
-import yaml from "js-yaml";
-import type { OpenAPIDocument } from "./types";
+import yaml from "js-yaml"
+import type { OpenAPIDocument } from "./types"
 
-export type Format = "json" | "yaml";
+export type Format = "json" | "yaml"
 
 /** Detect the format from a filename hint, falling back to content sniffing. */
 export function detectFormat(text: string, filename?: string): Format {
   if (filename) {
-    if (/\.json$/i.test(filename)) return "json";
-    if (/\.ya?ml$/i.test(filename)) return "yaml";
+    if (/\.json$/i.test(filename)) return "json"
+    if (/\.ya?ml$/i.test(filename)) return "yaml"
   }
-  const trimmed = text.trimStart();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json";
+  const trimmed = text.trimStart()
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json"
   // Most OpenAPI YAML begins with `openapi:`; default to YAML for non-JSON.
-  return "yaml";
+  return "yaml"
 }
 
 /** Parse a spec string into a document. */
 export function parseSpec(text: string, format: Format): OpenAPIDocument {
-  if (format === "json") return JSON.parse(text) as OpenAPIDocument;
-  return yaml.load(text) as OpenAPIDocument;
+  if (format === "json") return JSON.parse(text) as OpenAPIDocument
+  // YAML 1.2 core schema: yes/no/on/off stay strings (OAS 3.1 §4.2 requires
+  // YAML 1.2 round-trip compatibility; the js-yaml default schema is 1.1-ish).
+  return yaml.load(text, { schema: yaml.CORE_SCHEMA }) as OpenAPIDocument
 }
 
 /** Serialize a document. JSON respects `pretty`; YAML is always indented. */
 export function serialize(document: OpenAPIDocument, format: Format, pretty: boolean): string {
   if (format === "json") {
-    return pretty ? JSON.stringify(document, null, 2) : JSON.stringify(document);
+    return pretty ? JSON.stringify(document, null, 2) : JSON.stringify(document)
   }
   return yaml.dump(document, {
     indent: 2,
     lineWidth: 100,
     noRefs: true, // never emit YAML anchors/aliases — keep $ref strings literal
     sortKeys: false,
-  });
+  })
 }
 
 /**
@@ -51,10 +53,10 @@ export function resolveFormat(
   outputFile: string | undefined,
   inputFormat: Format,
 ): Format {
-  if (explicit) return explicit;
+  if (explicit) return explicit
   if (outputFile) {
-    if (/\.json$/i.test(outputFile)) return "json";
-    if (/\.ya?ml$/i.test(outputFile)) return "yaml";
+    if (/\.json$/i.test(outputFile)) return "json"
+    if (/\.ya?ml$/i.test(outputFile)) return "yaml"
   }
-  return inputFormat;
+  return inputFormat
 }

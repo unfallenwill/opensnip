@@ -7,31 +7,30 @@
  * internal `$ref`.
  */
 
-import type { OpenAPIDocument, SnipResult, SnipSelector } from "./types";
-import { prune } from "./prune";
-import { resolveSelection } from "./select";
+import { prune } from "./prune"
+import { resolveSelection } from "./select"
+import type { OpenAPIDocument, SnipResult, SnipSelector } from "./types"
 
-export {
-  SnipSelectionError,
-  SnipUsageError,
-  DanglingRefError,
-} from "./types";
+export { enumerateOperations, HTTP_METHODS, matchGlob, parseEndpoint } from "./select"
 
 export type {
+  Components,
+  CountPair,
+  EndpointSelector,
+  Json,
   OpenAPIDocument,
   PathItem,
-  Components,
   SecurityRequirement,
-  Tag,
-  EndpointSelector,
-  SnipSelector,
-  CountPair,
-  SnipStats,
   SnipResult,
-  Json,
-} from "./types";
-
-export { matchGlob, parseEndpoint, enumerateOperations, HTTP_METHODS } from "./select";
+  SnipSelector,
+  SnipStats,
+  Tag,
+} from "./types"
+export {
+  DanglingRefError,
+  SnipSelectionError,
+  SnipUsageError,
+} from "./types"
 
 /**
  * Tree-shake an OpenAPI document down to the selected operations and their
@@ -41,10 +40,7 @@ export { matchGlob, parseEndpoint, enumerateOperations, HTTP_METHODS } from "./s
  * if the selector is empty, {@link SnipSelectionError} if it matches nothing,
  * or {@link DanglingRefError} if the result would contain a dangling internal `$ref`.
  */
-export function snip(
-  document: OpenAPIDocument,
-  selector: SnipSelector,
-): SnipResult {
-  const selection = resolveSelection(document, selector);
-  return prune(document, selection);
+export function snip(document: OpenAPIDocument, selector: SnipSelector): SnipResult {
+  const selection = resolveSelection(document, selector)
+  return prune(document, selection)
 }

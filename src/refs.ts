@@ -12,19 +12,24 @@
  * "look for the `$ref` key" walker misses these, so they are special-cased.
  */
 
-import { DanglingRefError } from "./types";
-import type { Json } from "./types";
+import type { Json } from "./types"
+import { DanglingRefError } from "./types"
 
 /** A traversable JSON object root (the document the walker operates on). */
-export type RefRoot = Record<string, unknown>;
-
-/** True for an internal JSON pointer (`#/...`). External/file/URL refs are false. */
-export function isInternalRef(ref: string): boolean {
-  return ref.startsWith("#");
-}
+export type RefRoot = Record<string, unknown>
 
 function isJsonObject(v: unknown): v is Record<string, Json> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
+  return v !== null && typeof v === "object" && !Array.isArray(v)
+}
+
+/** Index into a container by a decoded JSON Pointer token (RFC 6901). */
+function getToken(current: Json, token: string): Json | undefined {
+  if (Array.isArray(current)) {
+    if (/^(0|[1-9][0-9]*)$/.test(token)) return current[Number(token)]
+    return undefined
+  }
+  if (isJsonObject(current)) return current[token]
+  return undefined
 }
 
 /**
@@ -35,31 +40,30 @@ function isJsonObject(v: unknown): v is Record<string, Json> {
  * with `~1` -> `/` and `~0` -> `~` unescaping applied per RFC 6901.
  */
 export function decodePointer(pointer: string): string[] {
-  if (pointer === "" || pointer === "/") return pointer === "/" ? [""] : [];
-  const body = pointer.startsWith("/") ? pointer.slice(1) : pointer;
-  if (body === "") return [];
-  return body.split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"));
+  if (pointer === "" || pointer === "/") return pointer === "/" ? [""] : []
+  const body = pointer.startsWith("/") ? pointer.slice(1) : pointer
+  if (body === "") return []
+  return body.split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"))
 }
 
 /** Resolve an internal `$ref` against the document. Returns `undefined` if it doesn't resolve. */
 export function resolvePointer(document: RefRoot, ref: string): Json | undefined {
-  if (ref === "#") return document as unknown as Json;
-  if (!ref.startsWith("#/")) return undefined;
-  const tokens = decodePointer(ref.slice(1)); // drop '#'
-  let current: Json | undefined = document as unknown as Json;
+  if (ref === "#") return document as unknown as Json
+  if (!ref.startsWith("#/")) return undefined
+  const tokens = decodePointer(ref.slice(1)) // drop '#'
+  let current: Json | undefined = document as unknown as Json
   for (const token of tokens) {
-    if (!isJsonObject(current)) return undefined;
-    current = current[token];
-    if (current === undefined) return undefined;
+    if (current === undefined) return undefined
+    current = getToken(current, token)
   }
-  return current;
+  return current
 }
 
 export interface ReachableRefs {
   /** Internal `$ref` pointers that were reached (and whose targets were followed). */
-  internal: Set<string>;
+  internal: Set<string>
   /** External `$ref` strings encountered. Recorded but never followed. */
-  external: Set<string>;
+  external: Set<string>
 }
 
 /**
@@ -76,49 +80,49 @@ export function collectReachableRefs(
   roots: ReadonlyArray<Json | undefined>,
   document: RefRoot,
 ): ReachableRefs {
-  const internal = new Set<string>();
-  const external = new Set<string>();
+  const internal = new Set<string>()
+  const external = new Set<string>()
 
   /** Add an internal ref and recurse into its resolved target (cycle-safe). */
   const addInternal = (ref: string): void => {
-    if (internal.has(ref)) return; // already collected — also acts as the visited guard
-    internal.add(ref);
-    const target = resolvePointer(document, ref);
-    if (target !== undefined) walkValue(target);
+    if (internal.has(ref)) return // already collected — also acts as the visited guard
+    internal.add(ref)
+    const target = resolvePointer(document, ref)
+    if (target !== undefined) walkValue(target)
     // Unresolvable internal refs (dangling source) are recorded but not followed;
     // assertNoDanglingInternalRefs will report them.
-  };
+  }
 
   /** Pull any `$ref` strings out of a `discriminator.mapping` object. */
   const collectMapping = (mapping: unknown): void => {
-    if (!isJsonObject(mapping)) return;
+    if (!isJsonObject(mapping)) return
     for (const v of Object.values(mapping)) {
-      if (typeof v === "string" && v.startsWith("#")) addInternal(v);
+      if (typeof v === "string" && v.startsWith("#")) addInternal(v)
     }
-  };
+  }
 
   const walkValue = (value: unknown): void => {
     if (Array.isArray(value)) {
-      for (const item of value) walkValue(item);
-      return;
+      for (const item of value) walkValue(item)
+      return
     }
-    if (!isJsonObject(value)) return;
-    const obj = value;
-    const ref = obj.$ref;
+    if (!isJsonObject(value)) return
+    const obj = value
+    const ref = obj.$ref
     if (typeof ref === "string") {
-      if (ref.startsWith("#")) addInternal(ref);
-      else external.add(ref);
+      if (ref.startsWith("#")) addInternal(ref)
+      else external.add(ref)
       // Siblings next to `$ref` (allowed in OAS 3.1) are walked too — over-keeping
       // is always safe; under-keeping creates dangling refs.
     }
-    const discriminator = obj.discriminator;
-    if (isJsonObject(discriminator)) collectMapping(discriminator.mapping);
+    const discriminator = obj.discriminator
+    if (isJsonObject(discriminator)) collectMapping(discriminator.mapping)
 
-    for (const v of Object.values(obj)) walkValue(v);
-  };
+    for (const v of Object.values(obj)) walkValue(v)
+  }
 
-  for (const root of roots) walkValue(root);
-  return { internal, external };
+  for (const root of roots) walkValue(root)
+  return { internal, external }
 }
 
 /**
@@ -129,32 +133,61 @@ export function collectReachableRefs(
 export function assertNoDanglingInternalRefs(document: RefRoot): void {
   const check = (value: unknown, location: string): void => {
     if (Array.isArray(value)) {
-      value.forEach((item, i) => check(item, `${location}/${i}`));
-      return;
+      value.forEach((item, i) => {
+        check(item, `${location}/${i}`)
+      })
+      return
     }
-    if (!isJsonObject(value)) return;
-    const obj = value;
+    if (!isJsonObject(value)) return
+    const obj = value
 
-    const ref = obj.$ref;
+    const ref = obj.$ref
     if (typeof ref === "string" && ref.startsWith("#")) {
       if (resolvePointer(document, ref) === undefined) {
-        throw new DanglingRefError(ref, location || "/");
+        throw new DanglingRefError(ref, location || "/")
       }
     }
     // Also validate discriminator.mapping refs.
-    const discriminator = obj.discriminator;
+    const discriminator = obj.discriminator
     if (isJsonObject(discriminator) && isJsonObject(discriminator.mapping)) {
       for (const [k, v] of Object.entries(discriminator.mapping)) {
-        if (typeof v === "string" && v.startsWith("#") && resolvePointer(document, v) === undefined) {
-          throw new DanglingRefError(v, `${location}/discriminator/mapping/${k}`);
+        if (
+          typeof v === "string" &&
+          v.startsWith("#") &&
+          resolvePointer(document, v) === undefined
+        ) {
+          throw new DanglingRefError(v, `${location}/discriminator/mapping/${k}`)
         }
       }
     }
 
     for (const [k, v] of Object.entries(obj)) {
-      const seg = k.replaceAll("~", "~0").replaceAll("/", "~1");
-      check(v, `${location}/${seg}`);
+      const seg = k.replaceAll("~", "~0").replaceAll("/", "~1")
+      check(v, `${location}/${seg}`)
     }
-  };
-  check(document as unknown as Json, "");
+  }
+  check(document as unknown as Json, "")
+}
+
+/** Collect every external `$ref` string in the document (URLs / file paths). */
+export function findExternalRefs(document: RefRoot): string[] {
+  const out: string[] = []
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item)
+      return
+    }
+    if (!isJsonObject(value)) return
+    const ref = value.$ref
+    if (typeof ref === "string" && !ref.startsWith("#")) out.push(ref)
+    const mapping = isJsonObject(value.discriminator) ? value.discriminator.mapping : undefined
+    if (isJsonObject(mapping)) {
+      for (const v of Object.values(mapping)) {
+        if (typeof v === "string" && !v.startsWith("#")) out.push(v)
+      }
+    }
+    for (const v of Object.values(value)) walk(v)
+  }
+  walk(document)
+  return out
 }
