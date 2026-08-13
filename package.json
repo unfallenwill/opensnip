@@ -1,8 +1,11 @@
 {
-  "name": "opensnip",
+  "name": "@unfallenwill/opensnip",
   "version": "0.1.0",
   "description": "Cut large OpenAPI specs down to exactly what you need. Tree-shake an OpenAPI 3.x document to a minimal-but-valid spec.",
   "author": "treadonsnow",
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT",
   "homepage": "https://github.com/unfallenwill/opensnip#readme",
   "repository": {
@@ -17,7 +20,7 @@
     "node": ">=24"
   },
   "bin": {
-    "opensnip": "./dist/cli.mjs"
+    "opensnip": "dist/cli.mjs"
   },
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.mts",

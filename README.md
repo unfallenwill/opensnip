@@ -7,13 +7,13 @@ OpenSnip tree-shakes a full OpenAPI 3.0/3.1 document into a **minimal but still 
 ## Install
 
 ```bash
-npx opensnip openapi.json --operation createVideo -o video-api.json
+npx @unfallenwill/opensnip openapi.json --operation createVideo -o video-api.json
 ```
 
-or install globally:
+or install globally (provides the `opensnip` command):
 
 ```bash
-npm install -g opensnip
+npm install -g @unfallenwill/opensnip
 ```
 
 ## CLI
@@ -70,7 +70,7 @@ Bytes: 102819 → 12044 (-88%)
 The core is a pure, synchronous, zero-dependency function:
 
 ```ts
-import { snip } from "opensnip";
+import { snip } from "@unfallenwill/opensnip";
 
 const { document, stats } = snip(spec, {
   operations: ["createVideo", "getVideo"],
@@ -86,7 +86,7 @@ const { document, stats } = snip(spec, {
 Full validation is an opt-in subpath (keeps the core dependency-free):
 
 ```ts
-import { validateDocument } from "opensnip/validate";
+import { validateDocument } from "@unfallenwill/opensnip/validate";
 await validateDocument(document); // uses @apidevtools/swagger-parser
 ```
 
