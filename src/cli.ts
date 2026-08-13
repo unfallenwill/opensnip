@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * OpenSnip CLI — `opensnip <input> [selectors] [options]`.
  *
@@ -7,8 +8,8 @@
  * 2 usage error (no selector), 3 selection matched nothing.
  */
 
-import { readFile, writeFile } from "node:fs/promises"
 import { realpathSync } from "node:fs"
+import { readFile, writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
 import { snip } from "./index"
 import type { OperationGroup } from "./list"
