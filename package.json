@@ -4,13 +4,13 @@
   "description": "Cut large OpenAPI specs down to exactly what you need. Tree-shake an OpenAPI 3.x document to a minimal-but-valid spec.",
   "author": "treadonsnow",
   "license": "MIT",
-  "homepage": "https://github.com/treadonsnow/opensnip#readme",
+  "homepage": "https://github.com/unfallenwill/opensnip#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/treadonsnow/opensnip.git"
+    "url": "git+https://github.com/unfallenwill/opensnip.git"
   },
   "bugs": {
-    "url": "https://github.com/treadonsnow/opensnip/issues"
+    "url": "https://github.com/unfallenwill/opensnip/issues"
   },
   "type": "module",
   "engines": {
