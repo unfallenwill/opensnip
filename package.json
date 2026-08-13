@@ -1,0 +1,63 @@
+{
+  "name": "opensnip",
+  "version": "0.1.0",
+  "description": "Cut large OpenAPI specs down to exactly what you need. Tree-shake an OpenAPI 3.x document to a minimal-but-valid spec.",
+  "author": "treadonsnow",
+  "license": "MIT",
+  "homepage": "https://github.com/treadonsnow/opensnip#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/treadonsnow/opensnip.git"
+  },
+  "bugs": {
+    "url": "https://github.com/treadonsnow/opensnip/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "opensnip": "./dist/cli.mjs"
+  },
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./validate": {
+      "types": "./dist/validate.d.mts",
+      "import": "./dist/validate.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsdown",
+    "smoke": "node dist/cli.mjs --dry-run --operation get_canvas_details ./openapi.json",
+    "qa": "npm run typecheck && npm run build && npm run test && npm run smoke",
+    "prepublishOnly": "npm run qa"
+  },
+  "keywords": [
+    "openapi",
+    "swagger",
+    "spec",
+    "tree-shaking",
+    "cli"
+  ],
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "^12.1.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^26.2.0",
+    "js-yaml": "^4.1.0",
+    "tsdown": "^0.22.14",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
+  }
+}

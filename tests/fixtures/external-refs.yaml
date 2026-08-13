@@ -1,0 +1,39 @@
+openapi: 3.0.0
+info:
+  title: External Refs API
+  version: 1.0.0
+paths:
+  /widgets:
+    get:
+      operationId: list_widgets
+      tags: [widget]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                # Internal ref — must be kept and walked.
+                $ref: '#/components/schemas/Widget'
+  /gadgets:
+    get:
+      operationId: list_gadgets
+      tags: [gadget]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                # External ref — must be passed through UNCHANGED, never followed.
+                $ref: 'https://example.com/schemas/Gadget.json'
+components:
+  schemas:
+    Widget:
+      type: object
+      properties:
+        spec:
+          # Another external ref, nested inside a kept schema.
+          $ref: './widget-spec.json#/definition'
+        name:
+          type: string

@@ -1,0 +1,45 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Security Variety", "version": "1.0.0" },
+  "security": [{ "ApiKey": [] }],
+  "paths": {
+    "/public": {
+      "get": {
+        "operationId": "public_get",
+        "tags": ["public"],
+        "security": [],
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/admin": {
+      "get": {
+        "operationId": "admin_get",
+        "tags": ["admin"],
+        "security": [{ "OAuth2": ["admin:read"] }],
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/default": {
+      "get": {
+        "operationId": "default_get",
+        "tags": ["default"],
+        "responses": { "200": { "description": "ok" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKey": { "type": "apiKey", "in": "header", "name": "X-API-Key" },
+      "OAuth2": {
+        "type": "oauth2",
+        "flows": {
+          "implicit": {
+            "authorizationUrl": "https://example.com/oauth/authorize",
+            "scopes": { "admin:read": "read admin data" }
+          }
+        }
+      },
+      "Basic": { "type": "http", "scheme": "basic" }
+    }
+  }
+}
